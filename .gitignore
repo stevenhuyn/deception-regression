@@ -1,20 +1,14 @@
-# MU3D data — never commit (see SPEC §2)
-MU3D Codebook.txt
+# Private: never commit
 data/
+results/
+BLOG.md
+MU3D Codebook.txt
 
-# uv / Python
+# Python
 .venv/
 __pycache__/
-*.py[cod]
-*.egg-info/
-build/
-dist/
 .pytest_cache/
-.ruff_cache/
-.mypy_cache/
-.ipynb_checkpoints/
 
-# Editor / OS
+# Editor and OS
 .vscode/
-.idea/
 .DS_Store

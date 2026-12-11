@@ -21,3 +21,8 @@ gpu = [
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+filterwarnings = ["error::sklearn.exceptions.ConvergenceWarning"]

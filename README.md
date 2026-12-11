@@ -5,4 +5,4 @@ Code to replicate [Lie detection and language models](https://philosophybear.sub
 > [!IMPORTANT]
 > Code only: no data or results.
 >
-> [MU3D](https://sc.lib.miamioh.edu/items/79ac38da-cb8e-4eff-be92-ee8765a5c72c) is a restricted human-subjects dataset, transcripts included. Using it requires a signed usage agreement.
+> [MU3D](https://sc.lib.miamioh.edu/items/79ac38da-cb8e-4eff-be92-ee8765a5c72c) is a restricted dataset, please follow the instructions to get access.

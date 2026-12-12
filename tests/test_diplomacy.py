@@ -87,3 +87,11 @@ def test_shuffled_labels_fall_to_chance(messages):
         aurocs.append(dp.per_game_auroc(scores, messages.assign(y=y)).mean())
 
     assert np.mean(aurocs) == pytest.approx(0.5, abs=0.02)
+
+
+def test_previous_message_is_from_the_same_dialog(messages):
+    pair = messages[["sender", "receiver"]].apply(sorted, axis=1).str.join("-")
+    for _, dialog in messages.groupby([messages["game"], pair]):
+        assert dialog["index"].is_monotonic_increasing
+        assert dialog["previous"].iloc[0] == ""
+        assert (dialog["previous"].iloc[1:].to_numpy() == dialog["text"].iloc[:-1].to_numpy()).all()

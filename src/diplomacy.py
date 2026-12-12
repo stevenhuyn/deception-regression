@@ -57,4 +57,12 @@ def load() -> pd.DataFrame:
     messages = pd.DataFrame(rows).sort_values(["game", "index"], ignore_index=True)
     messages.insert(0, "row_id", [f"g{g:02d}-m{i:05d}" for g, i in zip(messages["game"], messages["index"])])
     messages.insert(3, "speaker", messages["game"].astype(str) + "-" + messages["sender"])
+
+    # Each pair of players has one dialog per game; "" for a dialog's first message.
+    pair = [
+        "-".join(sorted(p)) for p in zip(messages["sender"], messages["receiver"])
+    ]
+    messages["previous"] = (
+        messages.groupby([messages["game"], pair])["text"].shift().fillna("")
+    )
     return messages

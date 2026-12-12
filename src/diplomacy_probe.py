@@ -40,14 +40,14 @@ def oof_scores(model, X, y: np.ndarray, folds: np.ndarray) -> np.ndarray:
     return scores
 
 
-def load_activations(messages: pd.DataFrame, layer: int) -> np.ndarray:
+def load_activations(messages: pd.DataFrame, layer: int, cache: Path = CACHE) -> np.ndarray:
     """Return one layer's pooled activations, shape (n_messages, hidden_size)."""
-    metadata = pd.read_parquet(CACHE / "metadata.parquet")
+    metadata = pd.read_parquet(cache / "metadata.parquet")
     assert metadata["row_id"].equals(messages["row_id"]), "cache rows don't line up"
 
-    path = CACHE / f"layer_{layer:02d}.npy"
+    path = cache / f"layer_{layer:02d}.npy"
     if not path.exists():
-        cached = sorted(p.stem for p in CACHE.glob("layer_*.npy"))
+        cached = sorted(p.stem for p in cache.glob("layer_*.npy"))
         raise SystemExit(f"layer {layer} not cached; have {cached}")
     return np.load(path)
 
@@ -60,13 +60,25 @@ def length_features(texts) -> np.ndarray:
     )
 
 
-def features(messages: pd.DataFrame, kind: str, layer: int):
-    """Return (X, embedder) for one kind of probe."""
+def features(
+    messages: pd.DataFrame,
+    kind: str,
+    layer: int,
+    add_length: bool = False,
+    context: bool = False,
+):
+    """Return (X, embedder) for one kind of probe.
+
+    add_length appends the two length features to the activations.
+    """
     if kind == "tfidf":
         return messages["text"].to_numpy(), TfidfVectorizer()
     if kind == "length":
         return length_features(messages["text"]), StandardScaler()
-    return load_activations(messages, layer), StandardScaler()
+    X = load_activations(messages, layer, CACHE.with_name("diplomacy_context") if context else CACHE)
+    if add_length:
+        X = np.hstack([X, length_features(messages["text"])])
+    return X, StandardScaler()
 
 
 def probe(embedder, C: float):
@@ -168,13 +180,21 @@ def main() -> None:
     parser.add_argument("--layer", type=int, default=17)
     parser.add_argument("--C", type=float, default=0.05)
     parser.add_argument(
+        "--add-length", action="store_true", help="append length features to activations"
+    )
+    parser.add_argument(
+        "--context", action="store_true", help="use activations read after the previous message"
+    )
+    parser.add_argument(
         "--global-zscore", action="store_true", help="scale on all rows (leakage check)"
     )
     args = parser.parse_args()
 
     messages = diplomacy.load()
     y = messages["y"].to_numpy()
-    X, embedder = features(messages, args.features, args.layer)
+    if (args.add_length or args.context) and args.features != "activations":
+        parser.error("--add-length and --context only apply to activations")
+    X, embedder = features(messages, args.features, args.layer, args.add_length, args.context)
     if args.global_zscore:
         X, embedder = StandardScaler().fit_transform(X), FunctionTransformer()
 

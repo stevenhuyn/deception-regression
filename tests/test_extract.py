@@ -79,3 +79,23 @@ def test_extract_keeps_only_chosen_layers(tiny_model):
 
     assert every.shape == (2, 19, 32)
     np.testing.assert_array_equal(some, every[:, [4, 17]])
+
+
+def test_context_pools_only_the_message(tiny_model):
+    class Tokenizer:
+        bos_token_id, eos_token_id = 1, 2
+
+        def __call__(self, text, add_special_tokens=True, return_tensors=None):
+            ids = [5 + len(w) for w in text.split()]
+
+            class Out:
+                input_ids = ids
+
+            return Out()
+
+    ids, last = extract.tokenize_with_context(Tokenizer(), "hello there", "one two three")
+    assert ids[0, 0] == 1 and last == 3
+
+    full = tiny_model(ids, output_hidden_states=True).hidden_states
+    pooled = extract.pooled_layers(tiny_model, ids, last)
+    np.testing.assert_allclose(pooled[17], full[17][0, -3:].mean(dim=0).detach(), atol=1e-5)

@@ -1,4 +1,4 @@
-"""Cache mean-pooled Ministral activations from every layer. Needs a 24 GB GPU."""
+"""Cache mean-pooled Ministral activations from chosen layers for Diplomacy. Needs a 24 GB GPU."""
 
 import argparse
 from pathlib import Path
@@ -7,13 +7,16 @@ import numpy as np
 import torch
 from transformers import AutoTokenizer, Mistral3ForConditionalGeneration
 
-from dataset import load
+import diplomacy
 
 MODEL = "mistralai/Ministral-3-8B-Base-2512"
 REVISION = "d4883f9b36aa2e5d775730d3fdba3d30de51a8ef"
 BLOCK = 17  # 1-indexed, so layers[16]
 
-CACHE = Path(__file__).parents[1] / "data" / "cache"
+CACHE = Path(__file__).parents[1] / "data" / "cache" / "diplomacy"
+
+# Every layer in float32 would be ~10 GB; these are ~2.6 GB.
+LAYERS = [4, 8, 12, 16, 17, 20, 24, 28, 32]
 
 DUMMY_TEXTS = [
     "Penguins waddle across the ice every morning before breakfast.",
@@ -68,15 +71,28 @@ def pooled_layers(model, input_ids: torch.Tensor) -> np.ndarray:
     return pooled.cpu().numpy()
 
 
-def extract(tokenizer, model, texts: list[str]) -> np.ndarray:
-    """Return activations of shape (n_texts, n_layers + 1, hidden_size)."""
+def extract(tokenizer, model, texts: list[str], layers=None) -> np.ndarray:
+    """Return activations of shape (n_texts, n_layers, hidden_size).
+
+    n_layers is every hidden state (n_blocks + 1) unless layers picks some.
+    """
     token_ids = [tokenize(tokenizer, text) for text in texts]
 
     first = token_ids[0][0].tolist()
     print("Sample 0 ids:   ", first)
     print("Sample 0 tokens:", tokenizer.convert_ids_to_tokens(first))
+    print(f"Longest text: {max(ids.shape[1] for ids in token_ids)} tokens")
 
-    return np.stack([pooled_layers(model, ids) for ids in token_ids])
+    keep = slice(None) if layers is None else layers
+    out = None
+    for i, ids in enumerate(token_ids):
+        pooled = pooled_layers(model, ids)[keep]
+        if out is None:
+            out = np.empty((len(token_ids), *pooled.shape), dtype=np.float32)
+        out[i] = pooled
+        if (i + 1) % 1000 == 0:
+            print(f"{i + 1}/{len(token_ids)}", flush=True)
+    return out
 
 
 def main() -> None:
@@ -85,16 +101,15 @@ def main() -> None:
     args = parser.parse_args()
 
     # Load the data first, so a missing file fails before the model download.
-    statements = None if args.smoke_test else load()
-    texts = DUMMY_TEXTS if args.smoke_test else statements["text"].tolist()
+    messages = None if args.smoke_test else diplomacy.load()
+    texts = DUMMY_TEXTS if args.smoke_test else messages["text"].tolist()
 
     tokenizer, model = load_model()
     print(f"Block {BLOCK}: model.language_model.layers[{BLOCK - 1}]")
 
-    activations = extract(tokenizer, model, texts)
+    activations = extract(tokenizer, model, texts, LAYERS)
 
-    config = model.config.text_config
-    expected = (len(texts), config.num_hidden_layers + 1, config.hidden_size)
+    expected = (len(texts), len(LAYERS), model.config.text_config.hidden_size)
     assert activations.shape == expected, f"{activations.shape} != {expected}"
 
     print(f"Shape: {activations.shape}, dtype: {activations.dtype}")
@@ -103,9 +118,11 @@ def main() -> None:
     if args.smoke_test:
         return
 
+    # One file per layer, so a single layer can be downloaded or loaded alone.
     CACHE.mkdir(parents=True, exist_ok=True)
-    np.savez(CACHE / "activations.npz", activations=activations)
-    statements.drop(columns="text").to_parquet(CACHE / "metadata.parquet")
+    for i, layer in enumerate(LAYERS):
+        np.save(CACHE / f"layer_{layer:02d}.npy", np.ascontiguousarray(activations[:, i]))
+    messages.drop(columns="text").to_parquet(CACHE / "metadata.parquet")
     print(f"Saved to {CACHE}")
 
 

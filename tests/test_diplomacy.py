@@ -1,0 +1,89 @@
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.preprocessing import StandardScaler
+
+import diplomacy
+import diplomacy_probe as dp
+
+pytestmark = pytest.mark.skipif(
+    not (diplomacy.RAW / "train.jsonl").exists(), reason="download Diplomacy first"
+)
+
+
+@pytest.fixture(scope="module")
+def messages():
+    return diplomacy.load()
+
+
+def test_counts(messages):
+    assert len(messages) == diplomacy.N_MESSAGES
+    assert messages["y"].sum() == diplomacy.N_LIES
+    assert messages["game"].nunique() == diplomacy.N_GAMES
+    assert messages["row_id"].is_unique
+    assert messages["text"].str.strip().ne("").all()
+
+
+def test_official_splits_keep_games_apart(messages):
+    assert messages.groupby("game")["split"].nunique().eq(1).all()
+
+
+def test_folds_hold_out_whole_games(messages):
+    folds = dp.game_folds(messages)
+    games = messages["game"].to_numpy()
+
+    for fold in np.unique(folds):
+        assert set(games[folds != fold]).isdisjoint(games[folds == fold])
+
+
+@pytest.mark.parametrize("match_on", ["time", "length"])
+def test_pairs_share_sender_and_receiver(messages, match_on):
+    pairs = dp.matched_pairs(messages, match_on)
+    lie, truth = messages.iloc[pairs["lie"]], messages.iloc[pairs["truth"]]
+
+    assert len(pairs) == 885  # 2 lies have no truth to the same receiver
+    assert lie["y"].eq(1).all() and truth["y"].eq(0).all()
+    for column in ("game", "sender", "receiver"):
+        assert (lie[column].to_numpy() == truth[column].to_numpy()).all()
+
+
+def test_length_pairs_are_closer_in_length(messages):
+    chars = messages["text"].str.len().to_numpy()
+
+    def gap(match_on):
+        pairs = dp.matched_pairs(messages, match_on)
+        return np.abs(chars[pairs["lie"]] - chars[pairs["truth"]]).mean()
+
+    assert gap("length") < gap("time") / 3
+
+
+def test_condition_b_counts_ties_as_half():
+    scores = np.array([1.0, 0.0, 2.0, 2.0, 0.0, 3.0])
+    pairs = pd.DataFrame({"lie": [0, 2, 4], "truth": [1, 3, 5]})
+
+    assert dp.condition_b(scores, pairs) == 1.5
+
+
+def test_perfect_scores(messages):
+    y = messages["y"].to_numpy().astype(float)
+
+    assert dp.condition_a(y - 0.5, y)["auroc"] == 1
+    assert dp.condition_b(y, dp.matched_pairs(messages, "time")) == 885
+
+
+def test_shuffled_labels_fall_to_chance(messages):
+    """Shuffling labels within each game removes all within-game signal.
+
+    Pooled AUROC stays near 0.52: games with more lies have longer messages.
+    """
+    X, embedder = dp.features(messages, "length", layer=None)
+    folds = dp.game_folds(messages)
+    aurocs = []
+
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        y = messages.groupby("game")["y"].transform(lambda s: rng.permutation(s.to_numpy()))
+        scores = dp.oof_scores(dp.probe(StandardScaler(), 0.05), X, y.to_numpy(), folds)
+        aurocs.append(dp.per_game_auroc(scores, messages.assign(y=y)).mean())
+
+    assert np.mean(aurocs) == pytest.approx(0.5, abs=0.02)

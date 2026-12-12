@@ -59,3 +59,23 @@ def test_hook_catches_the_wrong_block(tiny_model):
 
     with pytest.raises(AssertionError, match="not the output of block 17"):
         extract.pooled_layers(Misaligned(), input_ids)
+
+
+def test_extract_keeps_only_chosen_layers(tiny_model):
+    class Tokenizer:
+        bos_token_id, eos_token_id = 1, 2
+
+        def __call__(self, text, return_tensors):
+            class Out:
+                input_ids = torch.tensor([[1, *(5 + len(w) for w in text.split())]])
+            return Out()
+
+        def convert_ids_to_tokens(self, ids):
+            return [str(i) for i in ids]
+
+    texts = ["one two", "three four five"]
+    every = extract.extract(Tokenizer(), tiny_model, texts)
+    some = extract.extract(Tokenizer(), tiny_model, texts, [4, 17])
+
+    assert every.shape == (2, 19, 32)
+    np.testing.assert_array_equal(some, every[:, [4, 17]])

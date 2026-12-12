@@ -99,3 +99,34 @@ def test_context_pools_only_the_message(tiny_model):
     full = tiny_model(ids, output_hidden_states=True).hidden_states
     pooled = extract.pooled_layers(tiny_model, ids, last)
     np.testing.assert_allclose(pooled[17], full[17][0, -3:].mean(dim=0).detach(), atol=1e-5)
+
+
+def test_dialog_spans_cover_exactly_each_message(tiny_model):
+    from diplomacy import Segment
+
+    class Tokenizer:
+        bos_token_id, eos_token_id = 1, 2
+
+        def __call__(self, text, add_special_tokens=True, return_tensors=None):
+            ids = [5 + len(w) for w in text.split()] or [3]
+
+            class Out:
+                input_ids = ids
+
+            return Out()
+
+    segments = [
+        Segment("", "results here"),
+        Segment("Germany: ", "one two three", row=4),
+        Segment("Italy: ", "four", row=1),
+    ]
+    ids, spans = extract.tokenize_segments(Tokenizer(), segments)
+
+    # BOS, results (2), "Germany:" (1), text (3), "\n\n" (1), "Italy:" (1), text (1), "\n\n" (1)
+    assert ids.shape[1] == 11
+    assert spans == [(4, 4, 7), (1, 9, 10)]
+
+    full = tiny_model(ids, output_hidden_states=True).hidden_states
+    pooled = extract.pooled_spans(tiny_model, ids, spans, [4, 17])
+    np.testing.assert_allclose(pooled[0, 1], full[17][0, 4:7].mean(dim=0).detach(), atol=1e-5)
+    np.testing.assert_allclose(pooled[1, 0], full[4][0, 9:10].mean(dim=0).detach(), atol=1e-5)

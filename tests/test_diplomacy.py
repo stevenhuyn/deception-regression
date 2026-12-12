@@ -95,3 +95,33 @@ def test_previous_message_is_from_the_same_dialog(messages):
         assert dialog["index"].is_monotonic_increasing
         assert dialog["previous"].iloc[0] == ""
         assert (dialog["previous"].iloc[1:].to_numpy() == dialog["text"].iloc[:-1].to_numpy()).all()
+
+
+needs_moves = pytest.mark.skipif(
+    not diplomacy.MOVES.exists(), reason="download the Diplomacy moves folder first"
+)
+
+
+@needs_moves
+def test_phase_results_cover_every_moves_file():
+    files = list(diplomacy.MOVES.glob("*.json"))
+    phases = sum(len(diplomacy.phase_results(game)) for game in range(1, 13))
+
+    assert len(files) == 342 and phases == 342
+
+
+@needs_moves
+def test_transcripts_never_show_a_message_its_own_or_later_orders(messages):
+    seen_rows = []
+
+    for dialog in messages["dialog"].unique():
+        shown = []
+        for segment in diplomacy.transcript(messages, dialog):
+            if segment.row < 0:
+                shown.append(segment.phase)
+                continue
+            seen_rows.append(segment.row)
+            assert all(p < messages.loc[segment.row, "phase"] for p in shown)
+        assert shown == sorted(shown) and len(set(shown)) == len(shown)
+
+    assert sorted(seen_rows) == list(range(len(messages)))

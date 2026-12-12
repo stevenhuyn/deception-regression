@@ -65,17 +65,18 @@ def features(
     kind: str,
     layer: int,
     add_length: bool = False,
-    context: bool = False,
+    cache: str | None = None,
 ):
     """Return (X, embedder) for one kind of probe.
 
-    add_length appends the two length features to the activations.
+    add_length appends the two length features to the activations; cache picks
+    another extraction mode's folder.
     """
     if kind == "tfidf":
         return messages["text"].to_numpy(), TfidfVectorizer()
     if kind == "length":
         return length_features(messages["text"]), StandardScaler()
-    X = load_activations(messages, layer, CACHE.with_name("diplomacy_context") if context else CACHE)
+    X = load_activations(messages, layer, CACHE.with_name(cache) if cache else CACHE)
     if add_length:
         X = np.hstack([X, length_features(messages["text"])])
     return X, StandardScaler()
@@ -183,7 +184,9 @@ def main() -> None:
         "--add-length", action="store_true", help="append length features to activations"
     )
     parser.add_argument(
-        "--context", action="store_true", help="use activations read after the previous message"
+        "--cache",
+        choices=["diplomacy_nobos", "diplomacy_context", "diplomacy_dialog"],
+        help="use another extraction mode's activations (see extract.py)",
     )
     parser.add_argument(
         "--global-zscore", action="store_true", help="scale on all rows (leakage check)"
@@ -192,9 +195,9 @@ def main() -> None:
 
     messages = diplomacy.load()
     y = messages["y"].to_numpy()
-    if (args.add_length or args.context) and args.features != "activations":
-        parser.error("--add-length and --context only apply to activations")
-    X, embedder = features(messages, args.features, args.layer, args.add_length, args.context)
+    if (args.add_length or args.cache) and args.features != "activations":
+        parser.error("--add-length and --cache only apply to activations")
+    X, embedder = features(messages, args.features, args.layer, args.add_length, args.cache)
     if args.global_zscore:
         X, embedder = StandardScaler().fit_transform(X), FunctionTransformer()
 
